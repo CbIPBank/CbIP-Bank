@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CbIP: Сырный хаос</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#100d24;color:#fff4d1;font-family:Arial,sans-serif;text-align:center}
+header{padding:20px;background:linear-gradient(120deg,#ffdf52,#ff8b38);color:#4a2600}
+h1{margin:0;font-size:clamp(28px,6vw,48px)}main{max-width:850px;margin:auto;padding:14px}
+.panel{background:#211b3c;border:1px solid #514477;border-radius:18px;padding:15px;margin:12px 0}
+canvas{width:100%;max-width:720px;display:block;margin:auto;border-radius:16px;background:#17102d;touch-action:manipulation}
+button,input{padding:12px 15px;border:0;border-radius:10px;margin:5px;font-size:16px}button{background:#ffd34e;color:#4b3100;font-weight:bold;cursor:pointer}input{max-width:230px}
+.hud{display:flex;justify-content:space-around;flex-wrap:wrap;font-weight:bold}.muted{color:#c6bddf}
+</style></head><body>
+<header><h1>🧀 CbIP: СЫРНЫЙ ХАОС</h1><p>Фирменная игра CbIP — управляй хаосом!</p></header>
+<main>
+<div class="panel hud"><span>Раунд: <b id="round">1</b></span><span>Очки: <b id="score">0</b></span><span>Комбо: <b id="combo">x1</b></span><span>Рекорд: <b id="best">0</b></span></div>
+<canvas id="arena" width="720" height="520"></canvas>
+<div class="panel"><button id="start">НАЧАТЬ ХАОС</button><p id="status">Нажимай на сырные порталы, когда они светятся золотом. Не нажимай на фиолетовые ловушки!</p><p class="muted">Уникальная механика: порталы меняют положение, ускоряются и создают комбо-цепочки.</p></div>
+<div class="panel"><b>Вход в CbIP-Банк для наград</b><br><input id="email" type="email" placeholder="Email"><input id="password" type="password" placeholder="Пароль"><button id="login">ВОЙТИ</button><p id="authmsg"></p><small class="muted">Награды: 25 за ежедневную задачу, 75 за рекорд, 150 за специальный раунд.</small></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL="https://wnyqjxhphjfosianxbwx.supabase.co",SUPABASE_KEY="sb_publishable_GPUoir8nN_DTr5_sBUbd3w_y56QTDc6";
+const db=window.supabase?.createClient(SUPABASE_URL,SUPABASE_KEY);let bankUser=null,sessionId=null;
+const el=id=>document.getElementById(id);
+const roundEl=el('round'),scoreEl=el('score'),comboEl=el('combo'),bestEl=el('best');
+const statusEl=el('status'),startBtn=el('start'),loginBtn=el('login'),authMsg=el('authmsg');
+const emailInput=el('email'),passwordInput=el('password');
+const c=el('arena'),x=c.getContext('2d');let active=false,score=0,combo=0,round=1,best=Number(localStorage.getItem('cbipChaosBest')||0),targets=[],time=0,last=0,spawn=0,roundTime=0,recordClaimed=false,specialClaimed=false;
+bestEl.textContent=best;
+function target(){let trap=Math.random()<.28;targets.push({x:70+Math.random()*580,y:80+Math.random()*360,r:trap?25:30,trap,life:1.6+Math.random()*.8,phase:Math.random()*6});}
+function draw(){x.clearRect(0,0,720,520);let grd=x.createRadialGradient(360,250,20,360,250,500);grd.addColorStop(0,'#33245b');grd.addColorStop(1,'#110d25');x.fillStyle=grd;x.fillRect(0,0,720,520);
+for(let i=0;i<25;i++){x.fillStyle='#ffffff18';x.beginPath();x.arc((i*97+time*10)%720,(i*71)%520,2,0,7);x.fill();}
+targets.forEach(t=>{let pulse=1+Math.sin(time*7+t.phase)*.08;x.save();x.translate(t.x,t.y);x.scale(pulse,pulse);x.shadowBlur=22;x.shadowColor=t.trap?'#a56aff':'#ffd34e';x.fillStyle=t.trap?'#7b42b6':'#ffcf35';x.beginPath();x.arc(0,0,t.r,0,7);x.fill();x.shadowBlur=0;x.fillStyle=t.trap?'#ead9ff':'#8b5100';x.font='bold 23px Arial';x.textAlign='center';x.textBaseline='middle';x.fillText(t.trap?'✕':'🧀',0,1);x.restore();});
+if(!active){x.fillStyle='#fff2c6';x.textAlign='center';x.font='bold 30px Arial';x.fillText('СЫРНЫЙ ХАОС',360,245);x.font='18px Arial';x.fillText('Запусти раунд и лови золотые порталы',360,282);}
+}
+function update(dt){if(!active)return;time+=dt;roundTime+=dt;spawn-=dt;targets.forEach(t=>t.life-=dt);targets=targets.filter(t=>t.life>0);if(spawn<=0){target();if(round>2&&Math.random()<.45)target();spawn=Math.max(.35,1.05-round*.09);}if(roundTime>=15){round++;roundEl.textContent=round;roundTime=0;statusEl.textContent='Раунд '+round+'! Порталы быстрее — держи комбо!';if(round===4)claimSpecial();}if(round>=6&&score>0)claimDaily();}
+async function claim(code){if(!db||!bankUser){statusEl.textContent+=' Войди в банк, чтобы получать сырники.';return;}try{if(!sessionId){let r=await db.rpc('cbip_start_game_session',{p_game_slug:'signature'});if(r.error)throw r.error;sessionId=r.data;}let r=await db.rpc('cbip_claim_game_reward',{p_session_id:sessionId,p_reward_code:code});if(r.error)throw r.error;sessionId=null;statusEl.textContent+=` +${r.data.reward} 🧀 в CbIP-Банк!`;}catch(e){statusEl.textContent+=' Награда: '+e.message;}}
+function claimDaily(){active=false;claim('daily_task');}
+function claimSpecial(){if(specialClaimed)return;specialClaimed=true;claim('special');}
+function loop(t){let dt=Math.min(.04,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(loop)}
+function hit(px,py){if(!active)return;let idx=-1;for(let i=targets.length-1;i>=0;i--){let a=targets[i];if(Math.hypot(px-a.x,py-a.y)<a.r+12){idx=i;break;}}if(idx<0){combo=0;comboEl.textContent='x1';return;}let a=targets.splice(idx,1)[0];if(a.trap){score=Math.max(0,score-10);combo=0;statusEl.textContent='Ой! Ловушка сбила комбо.';}else{combo++;score+=10+Math.min(combo,10)*2;statusEl.textContent=combo>=5?'СЫРНОЕ КОМБО! x'+combo:'Отлично! Продолжай!';}scoreEl.textContent=score;comboEl.textContent='x'+Math.max(1,combo);if(score>best){best=score;bestEl.textContent=best;localStorage.setItem('cbipChaosBest',best);if(score>=100&&!recordClaimed){recordClaimed=true;claim('record');}}}
+c.addEventListener('pointerdown',e=>{let r=c.getBoundingClientRect();hit((e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height);});
+startBtn.onclick=()=>{score=0;combo=0;round=1;roundTime=0;spawn=0;targets=[];recordClaimed=false;specialClaimed=false;active=true;scoreEl.textContent=0;comboEl.textContent='x1';roundEl.textContent=1;statusEl.textContent='Лови золотые сырные порталы!';if(db&&bankUser)db.rpc('cbip_start_game_session',{p_game_slug:'signature'}).then(r=>{if(!r.error)sessionId=r.data;});};
+loginBtn.onclick=async()=>{if(!db){authMsg.textContent='Supabase не загрузился';return;}let {data,error}=await db.auth.signInWithPassword({email:emailInput.value,password:passwordInput.value});if(error){authMsg.textContent=error.message;return;}bankUser=data.user;authMsg.textContent='Вход выполнен!';};
+requestAnimationFrame(loop);
+</script></body></html>
