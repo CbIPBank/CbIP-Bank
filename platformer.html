@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CbIP Platformer 🧀</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#11182b;color:#f7f2dc;font-family:Arial,sans-serif;text-align:center}
+header{padding:18px;background:linear-gradient(120deg,#f8cf45,#f59d24);color:#4b3100}
+h1{margin:0;font-size:clamp(25px,5vw,42px)}main{max-width:980px;margin:auto;padding:14px}
+.panel{background:#202b45;border:1px solid #435477;border-radius:16px;padding:12px;margin:12px 0}
+canvas{display:block;width:100%;max-width:900px;margin:auto;background:#87d9ef;border-radius:12px;touch-action:none}
+button,input{font-size:16px;border:0;border-radius:10px;padding:11px 15px;margin:4px}
+button{background:#ffd34e;color:#503600;font-weight:bold;cursor:pointer}button:disabled{opacity:.5}
+input{max-width:220px;background:#fff8df}
+.hud{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-weight:bold}
+#message{min-height:24px;color:#ffe17a}
+.controls{display:flex;justify-content:center;gap:18px;align-items:center;margin-top:10px}
+.controls button{font-size:22px;min-width:76px;min-height:54px}
+small{color:#c7d2eb}
+</style></head><body>
+<header><h1>🧀 CbIP PLATFORMER</h1><p>Прыгай, собирай сырники и открывай миры!</p></header>
+<main>
+<div class="panel hud"><span id="levelLabel">Мир 1 · Сырная долина</span><span>🧀 <b id="score">0</b></span><span>❤️ <b id="lives">3</b></span></div>
+<canvas id="game" width="900" height="480"></canvas>
+<div class="controls"><button id="left">◀</button><button id="jump">⬆ ПРЫЖОК</button><button id="right">▶</button></div>
+<div class="panel"><button id="start">НАЧАТЬ ИГРУ</button><button id="next" disabled>СЛЕДУЮЩИЙ МИР 🔒</button><p id="message">Собери сырники и доберись до флага. Не касайся слизней!</p><small>Управление: ← → и пробел / кнопки на экране. Можно играть без входа; для начисления сырников войди в CbIP-Банк.</small></div>
+<div class="panel"><b>Вход в CbIP-Банк для наград</b><br><input id="email" type="email" placeholder="Email"><input id="password" type="password" placeholder="Пароль"><button id="login">ВОЙТИ</button><p id="authmsg"></p><small>Награды за первое прохождение мира: 50 / 100 / 150 сырников, босс — 250.</small></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL="https://wnyqjxhphjfosianxbwx.supabase.co",SUPABASE_KEY="sb_publishable_GPUoir8nN_DTr5_sBUbd3w_y56QTDc6";
+const db=window.supabase?.createClient(SUPABASE_URL,SUPABASE_KEY);let bankUser=null,gameSession=null;
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),livesEl=document.getElementById('lives'),msg=document.getElementById('message');
+let level=0,score=0,lives=3,running=false,won=false,keys={},camera=0,last=0;
+const worlds=[
+ {name:'Сырная долина',length:2600,platforms:[[0,420,650,60],[760,380,250,30],[1110,340,260,30],[1460,390,300,30],[1850,350,240,30],[2180,420,500,60]],coins:[[220,375],[390,375],[820,335],[920,335],[1170,295],[1280,295],[1530,345],[1660,345],[1910,305],[2020,305],[2310,375],[2450,375]],enemies:[[570,395],[1000,355],[1780,365],[2130,395]]},
+ {name:'Неоновый завод',length:2900,platforms:[[0,420,480,60],[580,370,230,25],[900,320,230,25],[1230,380,220,25],[1540,330,240,25],[1880,370,250,25],[2250,320,230,25],[2600,420,350,60]],coins:[[180,375],[300,375],[640,325],[740,325],[950,275],[1060,275],[1280,335],[1390,335],[1600,285],[1720,285],[1950,325],[2070,325],[2320,275],[2440,275],[2700,375]],enemies:[[430,395],[850,345],[1460,355],[2180,345],[2520,395]]},
+ {name:'Ледяная пещера',length:3200,platforms:[[0,420,400,60],[500,365,220,25],[810,315,230,25],[1130,365,220,25],[1450,300,240,25],[1800,350,240,25],[2140,300,230,25],[2460,360,240,25],[2800,420,500,60]],coins:[[150,375],[260,375],[550,320],[650,320],[870,270],[980,270],[1190,320],[1300,320],[1510,255],[1640,255],[1860,305],[1990,305],[2200,255],[2320,255],[2520,315],[2650,315],[2920,375]],enemies:[[360,395],[750,340],[1370,340],[1730,325],[2400,335],[2730,395]]}
+];
+let player={x:70,y:360,vx:0,vy:0,w:34,h:42,ground:false,inv:0},coins=[],enemies=[];
+function setupLevel(){let w=worlds[level];player={x:70,y:350,vx:0,vy:0,w:34,h:42,ground:false,inv:0};camera=0;coins=w.coins.map(([x,y])=>({x,y,taken:false}));enemies=w.enemies.map(([x,y])=>({x,y,base:x,dir:1,alive:true}));document.getElementById('levelLabel').textContent=`Мир ${level+1} · ${w.name}`;document.getElementById('next').disabled=true;won=false;running=true;msg.textContent='Вперёд!';}
+function rect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(Math.round(x-camera),y,w,h)}
+function draw(){let w=worlds[level];ctx.clearRect(0,0,900,480);let g=ctx.createLinearGradient(0,0,0,480);g.addColorStop(0,'#83d8f1');g.addColorStop(1,'#e5f7c4');ctx.fillStyle=g;ctx.fillRect(0,0,900,480);
+ctx.fillStyle='#fff7';for(let i=0;i<8;i++){let x=(i*170-camera*.25)%1100;ctx.beginPath();ctx.arc(x,70+(i%3)*32,24,0,7);ctx.arc(x+25,68+(i%3)*32,30,0,7);ctx.fill();}
+for(let [x,y,ww,hh] of w.platforms){rect(x,y,ww,hh,'#9b642d');rect(x,y,ww,10,'#65b84f');}
+coins.forEach(c=>{if(c.taken)return;ctx.fillStyle='#ffd84d';ctx.beginPath();ctx.arc(c.x-camera,c.y,10,0,7);ctx.fill();ctx.strokeStyle='#fff2a1';ctx.stroke();ctx.fillStyle='#a76a00';ctx.font='bold 11px Arial';ctx.fillText('₵',c.x-camera-4,c.y+4);});
+enemies.forEach(e=>{if(!e.alive)return;ctx.fillStyle='#7c52bd';ctx.beginPath();ctx.roundRect(e.x-camera,e.y-25,35,25,10);ctx.fill();ctx.fillStyle='white';ctx.fillRect(e.x-camera+8,e.y-17,5,6);ctx.fillRect(e.x-camera+22,e.y-17,5,6);});
+rect(w.length-90,340,12,80,'#f8f0d0');rect(w.length-78,340,48,30,'#ffb62e');
+rect(player.x,player.y,player.w,player.h,'#ffcf35');ctx.fillStyle='#513900';ctx.fillRect(player.x-camera+8,player.y+11,5,5);ctx.fillRect(player.x-camera+22,player.y+11,5,5);ctx.fillStyle='#fff';ctx.fillRect(player.x-camera+5,player.y+30,24,5);
+}
+function collide(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y}
+function update(dt){if(!running)return;let speed=260;player.vx=(keys.right?1:0)-(keys.left?1:0);player.vx*=speed;player.x=Math.max(0,Math.min(worlds[level].length-player.w,player.x+player.vx*dt));player.vy+=1450*dt;let oldY=player.y;player.y+=player.vy*dt;player.ground=false;
+for(let [x,y,ww,hh] of worlds[level].platforms){if(player.x+player.w>x&&player.x<x+ww&&oldY+player.h<=y+8&&player.y+player.h>=y&&player.vy>=0){player.y=y-player.h;player.vy=0;player.ground=true;}}
+coins.forEach(c=>{if(!c.taken&&Math.hypot((player.x+17)-c.x,(player.y+18)-c.y)<29){c.taken=true;score+=5;scoreEl.textContent=score;}});
+enemies.forEach(e=>{if(!e.alive)return;e.x+=e.dir*55*dt;if(Math.abs(e.x-e.base)>75)e.dir*=-1;if(player.inv<=0&&collide(player,{x:e.x,y:e.y-25,w:35,h:25})){if(player.vy>120&&player.y+player.h<e.y-5){e.alive=false;player.vy=-420;score+=15;scoreEl.textContent=score;}else{lives--;livesEl.textContent=lives;player.inv=1.2;player.vy=-300;if(lives<=0){running=false;msg.textContent='Попробуй ещё раз — ты справишься!';}}}});
+player.inv=Math.max(0,player.inv-dt);if(player.y>540){lives--;livesEl.textContent=lives;player.x=Math.max(50,player.x-180);player.y=250;player.vy=0;if(lives<=0){running=false;msg.textContent='Попробуй ещё раз!';}}
+camera=Math.max(0,Math.min(worlds[level].length-900,player.x-320));if(player.x>worlds[level].length-125)complete();}
+function complete(){if(won)return;won=true;running=false;msg.textContent='Мир пройден! Отличная работа!';document.getElementById('next').disabled=level>=2;claimReward();}
+async function claimReward(){if(!db||!bankUser){msg.textContent+=' Войди в банк, чтобы получить награду.';return;}try{if(!gameSession){let r=await db.rpc('cbip_start_game_session',{p_game_slug:'platformer'});if(r.error)throw r.error;gameSession=r.data;}let code=['world_1','world_2','world_3'][level];let r=await db.rpc('cbip_claim_game_reward',{p_session_id:gameSession,p_reward_code:code});if(r.error)throw r.error;gameSession=null;msg.textContent+=` Начислено ${r.data.reward} 🧀! Баланс: ${r.data.balance}.`;}catch(e){msg.textContent+=' Награда: '+e.message;}}
+function loop(t){let dt=Math.min(.033,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(loop)}
+function jump(){if(running&&player.ground){player.vy=-590;player.ground=false;}}
+document.getElementById('start').onclick=()=>{score=0;lives=3;scoreEl.textContent=0;livesEl.textContent=3;setupLevel();if(db&&bankUser)db.rpc('cbip_start_game_session',{p_game_slug:'platformer'}).then(r=>{if(!r.error)gameSession=r.data;});};
+document.getElementById('next').onclick=()=>{if(level<2){level++;setupLevel();if(db&&bankUser)db.rpc('cbip_start_game_session',{p_game_slug:'platformer'}).then(r=>{if(!r.error)gameSession=r.data;});}};
+document.getElementById('login').onclick=async()=>{if(!db){authmsg.textContent='Supabase не загрузился';return;}let {data,error}=await db.auth.signInWithPassword({email:email.value,password:password.value});if(error){authmsg.textContent=error.message;return;}bankUser=data.user;authmsg.textContent='Вход выполнен! Награды будут начисляться в банк.';};
+function bindHold(id,key){let b=document.getElementById(id);b.onpointerdown=e=>{e.preventDefault();keys[key]=true};['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[key]=false));}
+bindHold('left','left');bindHold('right','right');document.getElementById('jump').onpointerdown=e=>{e.preventDefault();jump();};
+onkeydown=e=>{if(e.key==='ArrowLeft'||e.key==='a')keys.left=true;if(e.key==='ArrowRight'||e.key==='d')keys.right=true;if(e.code==='Space'||e.key==='ArrowUp'){e.preventDefault();jump();}};
+onkeyup=e=>{if(e.key==='ArrowLeft'||e.key==='a')keys.left=false;if(e.key==='ArrowRight'||e.key==='d')keys.right=false;};
+setupLevel();running=false;requestAnimationFrame(loop);
+</script></body></html>
