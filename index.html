@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -31,7 +32,6 @@ input::placeholder{color:#a58c5a}
 #message{padding:10px;text-align:center;white-space:pre-wrap;font-weight:bold}
 footer{text-align:center;padding:25px;color:#94712d;background:#ffedb0;border-top:2px solid #e9c34f}
 
-/* Новая галочка CbIP в стиле X */
 .verified-badge{
   display:inline-flex;
   align-items:center;
@@ -110,6 +110,13 @@ footer{text-align:center;padding:25px;color:#94712d;background:#ffedb0;border-to
   <p class="small">После 30-го дня награды повторяются с первого дня.</p>
 </section>
 
+<section class="card hidden" id="earn">
+  <h2>🎁 Заработать Сырники</h2>
+  <p>Перейди по ссылке и подожди 15 секунд. За каждую ссылку награда выдаётся один раз.</p>
+  <div id="earningLinks">Загрузка ссылок...</div>
+  <p id="earningStatus" class="small" aria-live="polite"></p>
+</section>
+
 <section class="card hidden" id="transfer">
   <h2>💸 Перевод сырников</h2>
   <input id="recipient" placeholder="Ник получателя">
@@ -154,6 +161,15 @@ footer{text-align:center;padding:25px;color:#94712d;background:#ffedb0;border-to
   <input id="adminAmount" type="number" min="1" placeholder="Количество">
   <button onclick="giveSyrniki()">Выдать сырники</button>
   <p class="small">Галочка подтверждения выдаётся только из профиля игрока.</p>
+
+  <div class="item" id="earningAdmin">
+    <h3>➕ Добавить ссылку для заработка</h3>
+    <input id="earningTitle" placeholder="Название ссылки">
+    <input id="earningUrl" type="url" placeholder="https://example.com">
+    <button onclick="addEarningLink()">Добавить ссылку</button>
+    <p class="small">Награда фиксированная: 50 🧀.</p>
+    <div id="earningAdminLinks"></div>
+  </div>
 </section>
 </main>
 
@@ -243,7 +259,7 @@ async function logout(){
   player=null;
   closePublicProfile();
 
-  ["account","daily","transfer","shop","myPurchases",
+  ["account","daily","earn","transfer","shop","myPurchases",
    "referrals","search","history","admin"].forEach(id=>show(id,false));
 
   show("auth",true);
@@ -266,10 +282,12 @@ async function loadAccount(){
   player=data;
   show("auth",false);
 
-  ["account","daily","transfer","shop","myPurchases",
+  ["account","daily","earn","transfer","shop","myPurchases",
    "referrals","search","history"].forEach(id=>show(id,true));
 
-  show("admin",player.username.toLowerCase()==="zendik");
+  const isAdmin=player.username.toLowerCase()==="zendik";
+  show("admin",isAdmin);
+  if(isAdmin)await loadAdminEarningLinks();
 
   document.getElementById("myName").textContent=player.username;
   document.getElementById("myVerified").replaceChildren(
@@ -288,7 +306,7 @@ async function loadAccount(){
     location.origin+location.pathname+"?ref="+encodeURIComponent(player.referral_code||"");
 
   await Promise.all([
-    loadDaily(),loadShop(),loadPurchases(),loadHistory()
+    loadDaily(),loadEarningLinks(),loadShop(),loadPurchases(),loadHistory()
   ]);
 
   await applyReferralFromUrl();
@@ -310,6 +328,197 @@ async function refreshBalance(){
   document.getElementById("myVerifiedText").textContent=
     data.verified?"🔵 Официально подтверждён CbIP Банком":"";
 }
+
+/* ЗАРАБОТОК СЫРНИКОВ */
+
+async function loadEarningLinks(){
+  const el=document.getElementById("earningLinks");
+  const {data,error}=await db.from("earning_links")
+    .select("id,title,reward")
+    .eq("active",true)
+    .order("id",{ascending:false});
+
+  if(error){
+    el.textContent="Не удалось загрузить ссылки: "+error.message;
+    return;
+  }
+
+  el.replaceChildren();
+
+  if(!data?.length){
+    el.textContent="Пока активных ссылок нет.";
+    return;
+  }
+
+  for(const link of data){
+    const card=document.createElement("div");
+    card.className="item";
+
+    const title=document.createElement("b");
+    title.textContent=link.title;
+
+    const reward=document.createElement("p");
+    reward.textContent="Награда: "+link.reward+" 🧀";
+
+    const btn=document.createElement("button");
+    btn.textContent="Перейти и получить";
+    btn.onclick=()=>startEarningLink(link.id,btn);
+
+    card.append(title,reward,btn);
+    el.append(card);
+  }
+}
+
+async function startEarningLink(linkId,button){
+  const status=document.getElementById("earningStatus");
+  const tab=window.open("about:blank","_blank");
+
+  button.disabled=true;
+  status.textContent="Запускаем таймер...";
+
+  const {data,error}=await db.rpc(
+    "cbip_start_earning_link",
+    {p_link_id:linkId}
+  );
+
+  if(error){
+    if(tab)tab.close();
+    button.disabled=false;
+    status.textContent=error.message;
+    return;
+  }
+
+  if(data?.already_claimed){
+    if(tab)tab.close();
+    button.disabled=false;
+    status.textContent="За эту ссылку ты уже получил награду.";
+    return;
+  }
+
+  if(!data?.url){
+    if(tab)tab.close();
+    button.disabled=false;
+    status.textContent="Сервер не вернул адрес ссылки.";
+    return;
+  }
+
+  if(tab)tab.location.href=data.url;
+  else window.location.href=data.url;
+
+  let left=15;
+  status.textContent="Вернись сюда через 15 секунд. Осталось: "+left+" сек.";
+
+  const timer=setInterval(async()=>{
+    left--;
+
+    status.textContent=left>0
+      ?"Вернись сюда через 15 секунд. Осталось: "+left+" сек."
+      :"Проверяем награду...";
+
+    if(left<=0){
+      clearInterval(timer);
+
+      const {data:claim,error:claimError}=await db.rpc(
+        "cbip_claim_earning_link",
+        {p_link_id:linkId}
+      );
+
+      button.disabled=false;
+
+      if(claimError){
+        status.textContent=claimError.message;
+        return;
+      }
+
+      if(claim?.success){
+        status.textContent="Получено "+claim.reward+" 🧀 Сырников!";
+        await refreshBalance();
+        await loadHistory();
+        await loadEarningLinks();
+      }else{
+        status.textContent=
+          "Подожди ещё "+(claim?.seconds_left??0)+" сек. и обнови страницу.";
+      }
+    }
+  },1000);
+}
+
+async function addEarningLink(){
+  const title=document.getElementById("earningTitle").value.trim();
+  const url=document.getElementById("earningUrl").value.trim();
+
+  if(!title||!/^https:\/\//i.test(url)){
+    msg("Укажи название и ссылку, начинающуюся с https://",true);
+    return;
+  }
+
+  const {data,error}=await db.rpc("cbip_add_earning_link",{
+    p_title:title,
+    p_url:url
+  });
+
+  if(error){
+    msg(error.message,true);
+    return;
+  }
+
+  document.getElementById("earningTitle").value="";
+  document.getElementById("earningUrl").value="";
+  msg("Ссылка добавлена!");
+
+  await loadEarningLinks();
+  await loadAdminEarningLinks();
+}
+
+async function loadAdminEarningLinks(){
+  const el=document.getElementById("earningAdminLinks");
+  if(!el)return;
+
+  const {data,error}=await db.from("earning_links")
+    .select("id,title,active")
+    .order("id",{ascending:false});
+
+  if(error){
+    el.textContent=error.message;
+    return;
+  }
+
+  el.replaceChildren();
+
+  for(const link of data||[]){
+    const row=document.createElement("div");
+    row.className="item";
+
+    const label=document.createElement("span");
+    label.textContent=link.title+" — "+(link.active?"активна":"отключена");
+
+    const btn=document.createElement("button");
+    btn.textContent=link.active?"Отключить":"Включить";
+
+    btn.onclick=async()=>{
+      btn.disabled=true;
+
+      const {error:toggleError}=await db.rpc(
+        "cbip_toggle_earning_link",
+        {p_link_id:link.id,p_active:!link.active}
+      );
+
+      if(toggleError){
+        msg(toggleError.message,true);
+        btn.disabled=false;
+        return;
+      }
+
+      await loadAdminEarningLinks();
+      await loadEarningLinks();
+    };
+
+    row.append(label,btn);
+    el.append(row);
+  }
+}
+
+/* ПЕРЕВОДЫ И АДМИН */
 
 async function sendTransfer(){
   const username=document.getElementById("recipient").value.trim();
@@ -469,7 +678,8 @@ async function loadHistory(){
       transfer_received:"↙️ Перевод получен",
       daily_reward:"📅 Ежедневная награда",
       referral_bonus:"🤝 Реферальный бонус",
-      shop_purchase:"🛍️ Покупка в магазине"
+      shop_purchase:"🛍️ Покупка в магазине",
+      link_reward:"🔗 Награда за ссылку"
     }[t.operation]||t.operation;
 
     const div=document.createElement("div");
@@ -617,7 +827,6 @@ async function openPublicProfile(username){
   };
   el.append(transferBtn);
 
-  // Кнопка подтверждения доступна только администратору.
   if(player&&player.username.toLowerCase()==="zendik"){
     const adminBox=document.createElement("div");
     adminBox.className="profile-stat";
