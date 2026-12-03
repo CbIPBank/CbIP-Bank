@@ -1,1 +1,372 @@
 
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>CbIP Moment — 5 уровней</title>
+<style>
+:root{color-scheme:dark;--cyan:#62f5ff;--gold:#ffd84d}
+*{box-sizing:border-box}
+body{margin:0;background:#080b18;color:#fff;font-family:Arial,Helvetica,sans-serif;overflow:hidden}
+#wrap{height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px}
+header{width:min(960px,100%);display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:12px}
+h1{font-size:clamp(20px,4vw,32px);margin:0;letter-spacing:1px}
+#sub{color:#aab5d2;font-size:12px;margin-top:4px}
+.pill{border:1px solid #273453;border-radius:99px;padding:8px 12px;color:#cbd6f3;font-size:12px;white-space:nowrap}
+#game{width:min(960px,100%);aspect-ratio:16/9;max-height:62svh;background:#10182b;border:1px solid #304263;border-radius:14px;display:block;touch-action:none}
+#controls{width:min(960px,100%);display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap}
+button{border:0;border-radius:10px;padding:11px 16px;background:var(--cyan);color:#07101b;font-weight:800;cursor:pointer}
+button.secondary{background:#202b45;color:#e8efff;border:1px solid #354769}
+#hint{font-size:12px;color:#aab5d2;line-height:1.45;flex:1;min-width:190px}
+#toast{position:fixed;top:17%;left:0;right:0;text-align:center;font-size:clamp(22px,5vw,42px);font-weight:900;letter-spacing:2px;text-shadow:0 3px 20px #000;pointer-events:none;opacity:0}
+#toast.show{animation:pop .75s ease-out}
+@keyframes pop{0%{opacity:0;transform:scale(.7)}20%{opacity:1;transform:scale(1.05)}75%{opacity:1}100%{opacity:0;transform:scale(1)}}
+#note{width:min(960px,100%);color:#8290b0;font-size:11px;margin-top:8px;line-height:1.4}
+</style>
+</head>
+<body>
+<div id="wrap">
+<header>
+ <div><h1>🧀 CbIP Moment</h1><div id="sub">LEVEL 1 · KOWARETA · ORIGINAL SOUND</div></div>
+ <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
+  <div class="pill" id="wallet">🧀 Войдите в банк</div>
+  <div class="pill" id="levelStatus">Открыт уровень 1/5</div>
+ </div>
+</header>
+<div id="bankPanel" style="width:min(960px,100%);margin:0 auto 10px;padding:10px;border:1px solid #354769;border-radius:12px;background:#151f36;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap">
+ <b>Вход в CbIP-Банк для наград:</b>
+ <input id="email" type="email" placeholder="Email" autocomplete="username" style="padding:9px;border-radius:8px;max-width:210px">
+ <input id="password" type="password" placeholder="Пароль" autocomplete="current-password" style="padding:9px;border-radius:8px;max-width:180px">
+ <button id="login">ВОЙТИ</button><button id="logout" class="secondary" style="display:none">ВЫЙТИ</button>
+ <span id="authmsg" style="font-size:12px;color:#aab5d2"></span>
+</div>
+<canvas id="game" width="960" height="540" aria-label="Игра CbIP Moment Kowareta"></canvas>
+<div id="controls">
+ <select id="levelSelect" class="secondary" style="border-radius:10px;padding:11px 12px;background:#202b45;color:#e8efff;border:1px solid #354769;font-weight:700">
+  <option value="0">Уровень 1 — Kowareta</option>
+  <option value="1" disabled>Уровень 2 — Neon Rush 🔒</option>
+  <option value="2" disabled>Уровень 3 — Cheese Storm 🔒</option>
+  <option value="3" disabled>Уровень 4 — Turbo Party 🔒</option>
+  <option value="4" disabled>Уровень 5 — IMPOSSIBLE? 🔒</option>
+ </select>
+ <button id="start">НАЧАТЬ УРОВЕНЬ</button>
+ <button id="music" class="secondary">♫ Музыка: ВКЛ</button>
+ <button id="jump" class="secondary" aria-label="Прыжок">↑ ПРЫЖОК</button>
+ <div id="hint">Прыжок: клик / пробел / касание<br>Шипы опасны, блоки безопасны. Прыжок: клик, пробел или ↑.</div>
+</div>
+<div id="note">Пройди уровень, чтобы открыть следующий. Для начисления сырников войди в CbIP-Банк до начала уровня. Награда за первое прохождение каждого уровня выдаётся только один раз на аккаунт. Шипы опасны, блоки безопасны.</div>
+</div>
+<div id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL = "https://wnyqjxhphjfosianxbwx.supabase.co";
+const SUPABASE_KEY = "sb_publishable_GPUoir8nN_DTr5_sBUbd3w_y56QTDc";
+const bank = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+let bankUser = null;
+let bankSessionId = null;
+
+async function bankLoad() {
+  const { data: { user } } = await bank.auth.getUser();
+  bankUser = user || null;
+  const authmsg = document.getElementById("authmsg");
+  const login = document.getElementById("login");
+  const logout = document.getElementById("logout");
+  const email = document.getElementById("email");
+  const password = document.getElementById("password");
+  if (bankUser) {
+    login.style.display = "none";
+    logout.style.display = "inline-block";
+    email.style.display = "none";
+    password.style.display = "none";
+    authmsg.textContent = "Вход выполнен";
+    const { data: player, error } = await bank.from("players")
+      .select("balance,username").eq("id", bankUser.id).single();
+    if (error) {
+      document.getElementById("wallet").textContent = "В банке: ошибка загрузки";
+      authmsg.textContent = "Вход выполнен, но баланс не загрузился";
+    } else {
+      document.getElementById("wallet").textContent =
+        "🧀 Банк: " + (player.balance ?? 0) + " · " + (player.username || "игрок");
+    }
+  } else {
+    login.style.display = "inline-block";
+    logout.style.display = "none";
+    email.style.display = "inline-block";
+    password.style.display = "inline-block";
+    authmsg.textContent = "Войдите, чтобы получать награды";
+    document.getElementById("wallet").textContent = "🧀 Войдите в банк";
+  }
+}
+document.addEventListener("DOMContentLoaded", async () => {
+  document.getElementById("login").addEventListener("click", async () => {
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("password").value;
+    const msg = document.getElementById("authmsg");
+    msg.textContent = "Входим…";
+    const { error } = await bank.auth.signInWithPassword({ email, password });
+    if (error) { msg.textContent = "Ошибка входа: " + error.message; return; }
+    await bankLoad();
+  });
+  document.getElementById("logout").addEventListener("click", async () => {
+    await bank.auth.signOut();
+    bankSessionId = null;
+    await bankLoad();
+  });
+  await bankLoad();
+  bank.auth.onAuthStateChange(() => setTimeout(bankLoad, 0));
+});
+async function bankStartGame() {
+  if (!bankUser) return null;
+  const { data, error } = await bank.rpc("cbip_start_game_session", {
+    p_game_slug: "moment"
+  });
+  if (error) throw error;
+  bankSessionId = typeof data === "string" ? data : (data?.session_id || data?.id || data);
+  if (!bankSessionId) throw new Error("Сервер не вернул ID игровой сессии");
+  return bankSessionId;
+}
+async function claimBankReward(levelIndex) {
+  if (!bankUser) {
+    document.getElementById("authmsg").textContent = "Войдите в банк до начала уровня — награда не начислена.";
+    return false;
+  }
+  if (!bankSessionId) {
+    document.getElementById("authmsg").textContent = "Игровая сессия не создана. Начните уровень заново.";
+    return false;
+  }
+  const rewardCodes = ["level_1", "level_2", "level_3", "level_4", "level_5"];
+  const { data, error } = await bank.rpc("cbip_claim_game_reward", {
+    p_session_id: bankSessionId,
+    p_reward_code: rewardCodes[levelIndex]
+  });
+  if (error) {
+    document.getElementById("authmsg").textContent = "Награда не начислена: " + error.message;
+    return false;
+  }
+  bankSessionId = null;
+  if (!data || data.success !== true) {
+    document.getElementById("authmsg").textContent = "Сервер не подтвердил награду.";
+    return false;
+  }
+  document.getElementById("authmsg").textContent = "Начислено +" + data.reward + " сырников!";
+  await bankLoad();
+  return true;
+}
+</script>
+<script>
+(() => {
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const startBtn=document.getElementById('start'),musicBtn=document.getElementById('music'),jumpBtn=document.getElementById('jump'),toast=document.getElementById('toast');
+const levelSelect=document.getElementById('levelSelect'),walletEl=document.getElementById('wallet'),levelStatus=document.getElementById('levelStatus');
+const W=960,H=540,ground=425,player={x:150,y:ground-38,w:38,h:38,vy:0,onGround:true};
+let state='menu',last=0,elapsed=0,scroll=0,attempt=0;
+let currentLevel=0, bankRewardRequested=false;
+const rewards=[50,100,200,400,500];
+const levelNames=['KOWARETA','NEON RUSH','CHEESE STORM','TURBO PARTY','IMPOSSIBLE?'];
+const unlocked=Number(localStorage.getItem('cbipMomentUnlocked')||0);
+let bestUnlocked=Math.max(0,Math.min(4,unlocked));
+let syrniki=Number(localStorage.getItem('cbipMomentSyrniki')||0);
+let claimed=JSON.parse(localStorage.getItem('cbipMomentClaimed')||'[false,false,false,false,false]');
+function saveProgress(){
+ localStorage.setItem('cbipMomentUnlocked',String(bestUnlocked));
+ localStorage.setItem('cbipMomentSyrniki',String(syrniki));
+ localStorage.setItem('cbipMomentClaimed',JSON.stringify(claimed));
+ updateProgressUI();
+}
+function updateProgressUI(){
+ walletEl.textContent='🧀 '+syrniki+' сырников';
+ levelStatus.textContent='Открыто '+(bestUnlocked+1)+'/5';
+ [...levelSelect.options].forEach((opt,i)=>{
+  opt.disabled=i>bestUnlocked;
+  opt.textContent='Уровень '+(i+1)+' — '+levelNames[i]+(i>bestUnlocked?' 🔒':'');
+ });
+ if(currentLevel>bestUnlocked)currentLevel=bestUnlocked;
+ levelSelect.value=String(currentLevel);
+}
+let audioCtx=null,master=null,musicOn=true,musicTimer=null,nextBeat=0;
+const bpm=150,beat=60/bpm;
+const obstacles=[];
+function addSpike(x,w=34,h=48){obstacles.push({x,y:ground-h,w,h,type:'spike',passed:false})}
+function addBlock(x,w=42,h=54){obstacles.push({x,y:ground-h,w,h,type:'block',passed:false})}
+// Пять уровней с постепенно растущей сложностью. Пятый сложный, но с запасом на прыжок.
+const levelPatterns=[
+ [3.4,6.2,9.1,12.0,15.0,18.0,21.0,23.8],
+ [2.8,5.2,7.8,10.4,13.0,15.6,18.2,20.8,23.4],
+ [2.5,4.7,7.0,9.2,11.5,13.7,16.0,18.2,20.5,22.7,24.5],
+ [2.2,4.1,6.0,7.9,9.8,11.7,13.6,15.5,17.4,19.3,21.2,23.1,24.8],
+ [2.0,3.55,5.1,6.65,8.2,9.75,11.3,12.85,14.4,15.95,17.5,19.05,20.6,22.15,23.7,25.0]
+];
+function buildPattern(){
+ const times=levelPatterns[currentLevel];
+ times.forEach((t,i)=>{
+  const x=150+t*175;
+  // Some harmless blocks add visual variety; only spikes can hurt.
+  if(currentLevel>=2 && i%4===2)addBlock(x,42,48+(i%2)*10);
+  else addSpike(x, currentLevel===4?36:34, currentLevel===4?52:48);
+  if(currentLevel>=3 && i%5===1)addSpike(x+95,32,44);
+ });
+}
+function showToast(t){toast.textContent=t;toast.classList.remove('show');void toast.offsetWidth;toast.classList.add('show')}
+function setupAudio(){
+ if(audioCtx)return;
+ const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+ audioCtx=new AC();master=audioCtx.createGain();master.gain.value=musicOn?.16:0;master.connect(audioCtx.destination);
+}
+function tone(freq,dur,type='sawtooth',vol=.12,when=null){
+ if(!audioCtx||!musicOn)return;
+ const t=when??audioCtx.currentTime,o=audioCtx.createOscillator(),g=audioCtx.createGain();
+ o.type=type;o.frequency.setValueAtTime(freq,t);g.gain.setValueAtTime(.0001,t);
+ g.gain.exponentialRampToValueAtTime(vol,t+.012);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+ o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.02);
+}
+function kick(t){
+ if(!audioCtx||!musicOn)return;
+ const o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type='sine';
+ o.frequency.setValueAtTime(130,t);o.frequency.exponentialRampToValueAtTime(42,t+.13);
+ g.gain.setValueAtTime(.32,t);g.gain.exponentialRampToValueAtTime(.001,t+.15);
+ o.connect(g);g.connect(master);o.start(t);o.stop(t+.16);
+}
+const lead=[370,440,554,494,440,370,440,554,659,554,440,554,740,659,554,494];
+const bass=[92.5,73.4,82.4,69.3];
+function startMusic(){
+ setupAudio();if(!audioCtx)return;audioCtx.resume();
+ if(musicTimer)clearInterval(musicTimer);
+ nextBeat=audioCtx.currentTime+.06;let step=0;
+ musicTimer=setInterval(()=>{
+  if(!audioCtx||!musicOn||state!=='playing')return;
+  while(nextBeat<audioCtx.currentTime+.12){
+   const t=nextBeat,bar=Math.floor(step/4);
+   kick(t);if(step%4===1||step%4===3)tone(180,.07,'square',.045,t);
+   tone(lead[step%lead.length],.18,'sawtooth',.09,t);
+   tone(bass[bar%4],.28,'triangle',.13,t);
+   nextBeat+=beat;step++;
+  }
+ },25);
+}
+function stopMusic(){if(musicTimer){clearInterval(musicTimer);musicTimer=null}}
+function reset(){
+ elapsed=0;scroll=0;player.y=ground-player.h;player.vy=0;player.onGround=true;bankRewardRequested=false;
+ obstacles.length=0;buildPattern();
+}
+async function begin(){
+ setupAudio();if(audioCtx)audioCtx.resume();reset();attempt++;state='playing';last=performance.now();
+ startBtn.textContent='ПЕРЕЗАПУСТИТЬ';showToast('ПОЕХАЛИ!');startMusic();
+ if (bankUser) {
+   try { await bankStartGame(); document.getElementById('authmsg').textContent='Сессия банка создана. Удачи!'; }
+   catch(e) { document.getElementById('authmsg').textContent='Не удалось создать игровую сессию: '+e.message; }
+ }
+}
+function fail(msg='ATTEMPT FAILED'){
+ state='dead';stopMusic();showToast(msg);startBtn.textContent='ЕЩЁ ПОПЫТКА';
+}
+function jump(){
+  if(state!=='playing')return;
+  if(player.onGround){player.vy=-620;player.onGround=false;}
+}
+function input(e){if(e)e.preventDefault();if(state==='menu'||state==='dead'||state==='win'){begin();return;}jump();}
+canvas.addEventListener('pointerdown',input);
+jumpBtn.addEventListener('pointerdown',input);
+window.addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW'){input(e)}});
+levelSelect.addEventListener('change',()=>{currentLevel=Number(levelSelect.value);});
+startBtn.addEventListener('click',()=>{
+ if(state==='win' && currentLevel<bestUnlocked){
+  currentLevel++;updateProgressUI();
+ }
+ begin();
+});
+musicBtn.addEventListener('click',()=>{musicOn=!musicOn;musicBtn.textContent='♫ Музыка: '+(musicOn?'ВКЛ':'ВЫКЛ');if(master)master.gain.setTargetAtTime(musicOn?.16:0,audioCtx.currentTime,.03);if(musicOn&&state==='playing')startMusic();else stopMusic();});
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ const grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#101a36');grad.addColorStop(1,'#20274a');ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+ // background grid
+ ctx.strokeStyle='rgba(100,220,255,.10)';ctx.lineWidth=1;
+ for(let x=-(scroll*.35%60);x<W;x+=60){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,ground);ctx.stroke()}
+ for(let y=55;y<ground;y+=55){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ // distant glow bars
+ for(let i=0;i<8;i++){let x=(i*155-scroll*.18%155+W)%W;ctx.fillStyle='rgba(65,110,190,.13)';ctx.fillRect(x,120,28,ground-120)}
+ ctx.fillStyle='#28385a';ctx.fillRect(0,ground,W,H-ground);
+ ctx.fillStyle='#62f5ff';ctx.fillRect(0,ground,W,5);
+ // obstacles
+ for(const o of obstacles){
+  const x=o.x-scroll;
+  if(x<-80||x>W+80)continue;
+  if(o.type==='spike'){
+   ctx.fillStyle='#ff557e';ctx.beginPath();ctx.moveTo(x,ground);ctx.lineTo(x+o.w/2,ground-o.h);ctx.lineTo(x+o.w,ground);ctx.closePath();ctx.fill();
+   ctx.strokeStyle='#ffc0d0';ctx.lineWidth=2;ctx.stroke();
+  }else{
+   ctx.fillStyle='#ffb347';ctx.fillRect(x,o.y,o.w,o.h);
+   ctx.strokeStyle='#fff0b8';ctx.lineWidth=3;ctx.strokeRect(x+2,o.y+2,o.w-4,o.h-4);
+  }
+ }
+ // player cheese cube
+ ctx.save();ctx.translate(player.x,player.y);ctx.rotate(state==='playing'&&!player.onGround?Math.sin(elapsed*8)*.16:0);
+ ctx.fillStyle='#ffd84d';ctx.fillRect(0,0,player.w,player.h);
+ ctx.fillStyle='#fff0a6';ctx.fillRect(5,5,player.w-10,7);
+ ctx.fillStyle='#b97818';[[10,18,5],[27,27,6],[17,34,4]].forEach(a=>{ctx.beginPath();ctx.arc(a[0],a[1],a[2],0,Math.PI*2);ctx.fill()});
+ ctx.restore();
+ // HUD
+ ctx.fillStyle='#fff';ctx.font='bold 20px Arial';ctx.fillText(levelNames[currentLevel],24,36);
+ ctx.font='14px Arial';ctx.fillStyle='#aabbe0';ctx.fillText('ATTEMPT '+attempt,24,59);
+ const progress=Math.min(100,elapsed/25.6*100);
+ ctx.fillStyle='#253654';ctx.fillRect(250,25,460,9);ctx.fillStyle='#62f5ff';ctx.fillRect(250,25,460*progress/100,9);
+ ctx.fillStyle='#d9e8ff';ctx.fillText(Math.floor(progress)+'%',720,36);
+ if(state==='menu'||state==='dead'||state==='win'){
+  ctx.fillStyle='rgba(4,7,18,.62)';ctx.fillRect(0,0,W,H);
+  ctx.textAlign='center';ctx.fillStyle='#fff';ctx.font='bold 48px Arial';
+  ctx.fillText(state==='menu'?'CBIP MOMENT':state==='dead'?'TRY AGAIN':'LEVEL COMPLETE',W/2,220);
+  ctx.font='bold 23px Arial';ctx.fillStyle='#62f5ff';ctx.fillText(state==='menu'?levelNames[currentLevel]:state==='dead'?'Попробуй ещё раз!':'Отлично сыграно!',W/2,265);
+  ctx.font='17px Arial';ctx.fillStyle='#d2dcf5';ctx.fillText(state==='menu'?'Нажми «НАЧАТЬ УРОВЕНЬ»': state==='win'?'Награда за первое прохождение — в кошельке!':'Нажми кнопку ниже, чтобы попробовать снова',W/2,310);
+  ctx.textAlign='left';
+ }
+ if(false){
+  const left=Math.max(0,firstWindowStart-performance.now());
+  ctx.fillStyle='#ffe37a';ctx.font='bold 16px Arial';ctx.fillText('УПРАВЛЕНИЕ: КЛИК / ПРОБЕЛ / ↑',24,91);
+  ctx.fillStyle='#aebcda';ctx.font='13px Arial';
+  ctx.fillText('ПРЫГАЙ В ЛЮБОЙ МОМЕНТ!',24,111);
+  if(left<=0 && performance.now()<=firstWindowEnd){
+   ctx.fillStyle='#ffe34f';ctx.fillRect(24,122,230,8);
+  }
+ }
+}
+function update(dt){
+ if(state!=='playing')return;
+ elapsed+=dt;scroll=elapsed*175;
+ player.vy+=1500*dt;player.y+=player.vy*dt;
+ if(player.y>=ground-player.h){player.y=ground-player.h;player.vy=0;player.onGround=true;}
+ // Collision uses a compact hitbox for forgiving but still challenging play.
+ const px=player.x+5,py=player.y+5,pw=player.w-10,ph=player.h-7;
+ for(const o of obstacles){
+  const ox=o.x-scroll;
+  if(ox>player.x+100||ox+o.w<player.x-10)continue;
+  if(o.type==='block') continue; // Blocks are harmless.
+  const hit=px<ox+o.w-4&&px+pw>ox+4&&py+ph>o.y+7;
+  if(hit){fail();return;}
+ }
+ if(elapsed>=25.6){
+  state='win';stopMusic();
+  bestUnlocked=Math.max(bestUnlocked,Math.min(4,currentLevel+1));
+  saveProgress();
+  showToast('УРОВЕНЬ ПРОЙДЕН!');
+  if (!bankRewardRequested) {
+   bankRewardRequested=true;
+   claimBankReward(currentLevel).then(ok=>{
+    if(ok){claimed[currentLevel]=true;localStorage.setItem('cbipMomentClaimed',JSON.stringify(claimed));showToast('+'+rewards[currentLevel]+' СЫРНИКОВ В БАНК!');}
+   });
+  }
+  startBtn.textContent=currentLevel<4?'СЛЕДУЮЩИЙ УРОВЕНЬ':'СЫГРАТЬ ЕЩЁ';
+ }
+}
+function loop(t){
+ const dt=Math.min(.035,(t-last)/1000||0);last=t;
+ update(dt);draw();requestAnimationFrame(loop);
+}
+updateProgressUI();reset();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
+
+
+
+
