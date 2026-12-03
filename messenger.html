@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CbIP Messenger</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #101522;
+      color: #f4f6fb;
+      font-family: Arial, sans-serif;
+    }
+    header {
+      padding: 18px;
+      background: #1b263b;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    h1 { font-size: 21px; margin: 0; }
+    button, input {
+      border: 0;
+      border-radius: 9px;
+      padding: 11px;
+      font-size: 14px;
+    }
+    button {
+      background: #477df5;
+      color: white;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    button:hover { filter: brightness(1.12); }
+    input {
+      width: 100%;
+      background: #202c42;
+      color: white;
+      border: 1px solid #35445e;
+      outline: none;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      min-height: calc(100vh - 65px);
+    }
+    aside {
+      background: #151e30;
+      padding: 15px;
+      border-right: 1px solid #2b3850;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      height: calc(100vh - 65px);
+    }
+    .section-title {
+      color: #9eb4db;
+      font-size: 12px;
+      text-transform: uppercase;
+      margin: 20px 0 9px;
+    }
+    .item {
+      padding: 12px;
+      margin: 5px 0;
+      background: #202c42;
+      border-radius: 9px;
+      cursor: pointer;
+      overflow-wrap: anywhere;
+    }
+    .item.active { background: #3459a8; }
+    .item:hover { background: #2b3c5a; }
+    .side-actions {
+      display: grid;
+      gap: 7px;
+      margin-top: 9px;
+    }
+    .side-actions button { width: 100%; }
+    #chatHeader {
+      padding: 16px;
+      background: #151e30;
+      border-bottom: 1px solid #2b3850;
+      font-weight: bold;
+    }
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+    }
+    .message {
+      background: #202c42;
+      padding: 11px 13px;
+      border-radius: 12px;
+      margin: 9px 0;
+      max-width: 80%;
+      overflow-wrap: anywhere;
+    }
+    .message.mine {
+      background: #3158a7;
+      margin-left: auto;
+    }
+    .message-author {
+      color: #a9c2ff;
+      font-size: 12px;
+      margin-bottom: 5px;
+    }
+    .message-time {
+      color: #aab5c8;
+      font-size: 10px;
+      margin-top: 6px;
+    }
+    #composer {
+      display: flex;
+      gap: 8px;
+      padding: 12px;
+      background: #151e30;
+    }
+    #composer input { flex: 1; min-width: 0; }
+    #status {
+      color: #aab5c8;
+      font-size: 13px;
+      padding: 8px 15px;
+    }
+    .modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: #000a;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .modal-box {
+      width: 100%;
+      max-width: 390px;
+      padding: 20px;
+      border-radius: 15px;
+      background: #1b263b;
+    }
+    .modal-box input { margin: 8px 0; }
+    .modal-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .modal-actions button { flex: 1; }
+    @media(max-width: 700px) {
+      .layout { grid-template-columns: 115px 1fr; }
+      aside { padding: 8px; }
+      .item { font-size: 12px; padding: 9px 6px; }
+      .side-actions button { font-size: 11px; padding: 8px 4px; }
+      main { height: calc(100vh - 65px); }
+      .message { max-width: 94%; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🧀 CbIP Messenger</h1>
+  <button onclick="location.href='index.html'">В банк</button>
+</header>
+
+<div class="layout">
+  <aside>
+    <div id="account">Проверка аккаунта...</div>
+
+    <div class="section-title">Чаты</div>
+    <div id="chatList"></div>
+
+    <div class="side-actions">
+      <button onclick="showModal('groupModal')">＋ Группа</button>
+      <button onclick="showModal('directModal')">＋ Личный чат</button>
+    </div>
+
+    <div class="section-title">Каналы</div>
+    <div id="channelList"></div>
+
+    <div class="side-actions">
+      <button onclick="showModal('channelModal')">＋ Канал</button>
+      <button onclick="loadChannels()">Обновить каналы</button>
+    </div>
+  </aside>
+
+  <main>
+    <div id="chatHeader">Выбери чат или канал</div>
+    <div id="status"></div>
+    <div id="messages"></div>
+    <form id="composer">
+      <input id="messageInput" maxlength="2000"
+        placeholder="Напиши сообщение..." autocomplete="off">
+      <button type="submit">Отправить</button>
+    </form>
+  </main>
+</div>
+
+<div class="modal" id="groupModal">
+  <div class="modal-box">
+    <h3>Создать группу</h3>
+    <input id="groupTitle" placeholder="Название группы">
+    <div class="modal-actions">
+      <button onclick="createGroup()">Создать</button>
+      <button onclick="hideModals()">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="directModal">
+  <div class="modal-box">
+    <h3>Личный чат</h3>
+    <input id="directUsername" placeholder="Имя пользователя">
+    <div class="modal-actions">
+      <button onclick="createDirect()">Открыть чат</button>
+      <button onclick="hideModals()">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="channelModal">
+  <div class="modal-box">
+    <h3>Создать канал</h3>
+    <input id="channelTitle" placeholder="Название канала">
+    <input id="channelDescription" placeholder="Описание канала">
+    <div class="modal-actions">
+      <button onclick="createChannel()">Создать</button>
+      <button onclick="hideModals()">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SUPABASE_URL = "https://wnyqjxhphjfosianxbwx.supabase.co";
+const SUPABASE_KEY = "sb_publishable_GPUoir8nN_DTr5_sBUbd3w_y56QTDc6";
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let currentUser = null;
+let currentChat = null;
+let currentChannel = null;
+let refreshTimer = null;
+
+const $ = id => document.getElementById(id);
+
+function setStatus(text) {
+  $("status").textContent = text || "";
+}
+
+function showModal(id) {
+  $(id).style.display = "flex";
+}
+
+function hideModals() {
+  document.querySelectorAll(".modal").forEach(m => m.style.display = "none");
+}
+
+async function init() {
+  const { data, error } = await db.auth.getUser();
+
+  if (error || !data.user) {
+    $("account").textContent = "Войди через аккаунт банка";
+    setStatus("Сначала войди в аккаунт на главной странице банка.");
+    return;
+  }
+
+  currentUser = data.user;
+  const { data: player } = await db
+    .from("players")
+    .select("username")
+    .eq("id", currentUser.id)
+    .maybeSingle();
+
+  $("account").textContent = player?.username || currentUser.email || "Аккаунт";
+  await loadChats();
+  await loadChannels();
+}
+
+async function loadChats() {
+  const { data: memberships, error } = await db
+    .from("cbip_chat_members")
+    .select("room_id, role")
+    .eq("user_id", currentUser.id);
+
+  if (error) {
+    setStatus("Не удалось загрузить чаты: " + error.message);
+    return;
+  }
+
+  const list = $("chatList");
+  list.innerHTML = "";
+
+  for (const membership of memberships || []) {
+    const { data: chat } = await db
+      .from("cbip_chats")
+      .select("id, title, type")
+      .eq("id", membership.room_id)
+      .maybeSingle();
+
+    if (!chat) continue;
+
+    const div = document.createElement("div");
+    div.className = "item" +
+      (currentChat === chat.id && !currentChannel ? " active" : "");
+    div.textContent = (chat.type === "direct" ? "👤 " : "👥 ") +
+      (chat.title || "Личный чат");
+    div.onclick = () => openChat(chat);
+    list.appendChild(div);
+  }
+}
+
+async function openChat(chat) {
+  currentChat = chat.id;
+  currentChannel = null;
+  $("chatHeader").textContent =
+    (chat.type === "direct" ? "👤 " : "👥 ") +
+    (chat.title || "Личный чат");
+  $("composer").style.display = "flex";
+  await loadChats();
+  await loadMessages();
+  startRefresh();
+}
+
+async function loadMessages() {
+  if (!currentChat) return;
+
+  const { data, error } = await db
+    .from("cbip_messages")
+    .select("id, user_id, content, created_at")
+    .eq("chat_id", currentChat)
+    .order("created_at", { ascending: true })
+    .limit(200);
+
+  if (error) {
+    setStatus("Ошибка загрузки сообщений: " + error.message);
+    return;
+  }
+
+  const list = $("messages");
+  list.innerHTML = "";
+
+  const ids = [...new Set((data || []).map(m => m.user_id))];
+  let names = {};
+
+  if (ids.length) {
+    const { data: players } = await db
+      .from("players")
+      .select("id, username")
+      .in("id", ids);
+
+    (players || []).forEach(p => names[p.id] = p.username);
+  }
+
+  (data || []).forEach(m => {
+    const div = document.createElement("div");
+    div.className = "message" +
+      (m.user_id === currentUser.id ? " mine" : "");
+
+    const author = document.createElement("div");
+    author.className = "message-author";
+    author.textContent = names[m.user_id] || "Пользователь";
+
+    const content = document.createElement("div");
+    content.textContent = m.content;
+
+    const time = document.createElement("div");
+    time.className = "message-time";
+    time.textContent = new Date(m.created_at).toLocaleString("ru-RU");
+
+    div.append(author, content, time);
+    list.appendChild(div);
+  });
+
+  list.scrollTop = list.scrollHeight;
+  setStatus("");
+}
+
+$("composer").addEventListener("submit", async event => {
+  event.preventDefault();
+
+  const content = $("messageInput").value.trim();
+  if (!content || !currentUser) return;
+
+  if (currentChannel) {
+    setStatus("В этой версии каналы доступны для чтения. Публикации добавим отдельно.");
+    return;
+  }
+
+  if (!currentChat) {
+    setStatus("Сначала выбери чат.");
+    return;
+  }
+
+  $("messageInput").value = "";
+
+  const { error } = await db.from("cbip_messages").insert({
+    chat_id: currentChat,
+    user_id: currentUser.id,
+    content
+  });
+
+  if (error) {
+    setStatus("Не удалось отправить сообщение: " + error.message);
+    $("messageInput").value = content;
+    return;
+  }
+
+  await loadMessages();
+});
+
+async function createGroup() {
+  const title = $("groupTitle").value.trim();
+  if (!title) return alert("Введи название группы.");
+
+  const { data, error } = await db.rpc("cbip_create_group", {
+    p_title: title
+  });
+
+  if (error) return alert(error.message);
+
+  hideModals();
+  $("groupTitle").value = "";
+  await loadChats();
+
+  const { data: chat } = await db
+    .from("cbip_chats")
+    .select("id, title, type")
+    .eq("id", data)
+    .single();
+
+  if (chat) openChat(chat);
+}
+
+async function createDirect() {
+  const username = $("directUsername").value.trim();
+  if (!username) return alert("Введи имя пользователя.");
+
+  const { data, error } = await db.rpc("cbip_create_direct", {
+    p_username: username
+  });
+
+  if (error) return alert(error.message);
+
+  hideModals();
+  $("directUsername").value = "";
+  await loadChats();
+
+  const { data: chat } = await db
+    .from("cbip_chats")
+    .select("id, title, type")
+    .eq("id", data)
+    .single();
+
+  if (chat) openChat(chat);
+}
+
+async function loadChannels() {
+  const { data, error } = await db
+    .from("cbip_channels")
+    .select("id, title, description")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    setStatus("Ошибка загрузки каналов: " + error.message);
+    return;
+  }
+
+  const list = $("channelList");
+  list.innerHTML = "";
+
+  (data || []).forEach(channel => {
+    const div = document.createElement("div");
+    div.className = "item" +
+      (currentChannel === channel.id ? " active" : "");
+    div.textContent = "📢 " + channel.title;
+    div.onclick = () => openChannel(channel);
+    list.appendChild(div);
+  });
+}
+
+async function createChannel() {
+  const title = $("channelTitle").value.trim();
+  const description = $("channelDescription").value.trim();
+
+  if (!title) return alert("Введи название канала.");
+
+  const { data, error } = await db.rpc("cbip_create_channel", {
+    p_title: title,
+    p_description: description
+  });
+
+  if (error) return alert(error.message);
+
+  hideModals();
+  $("channelTitle").value = "";
+  $("channelDescription").value = "";
+  await loadChannels();
+
+  const { data: channel } = await db
+    .from("cbip_channels")
+    .select("id, title, description")
+    .eq("id", data)
+    .single();
+
+  if (channel) openChannel(channel);
+}
+
+async function openChannel(channel) {
+  currentChat = null;
+  currentChannel = channel.id;
+  stopRefresh();
+
+  $("chatHeader").textContent = "📢 " + channel.title;
+  $("composer").style.display = "none";
+  $("messages").innerHTML = "";
+
+  const description = document.createElement("p");
+  description.textContent = channel.description || "Публичный канал";
+  $("messages").appendChild(description);
+
+  const join = document.createElement("button");
+  join.textContent = "Подписаться на канал";
+  join.onclick = async () => {
+    const { error } = await db.rpc("cbip_join_channel", {
+      p_channel: channel.id
+    });
+    if (error) return alert(error.message);
+    alert("Подписка оформлена!");
+  };
+  $("messages").appendChild(join);
+
+  const { data, error } = await db
+    .from("cbip_channel_posts")
+    .select("id, user_id, content, created_at")
+    .eq("channel_id", channel.id)
+    .order("created_at", { ascending: true });
+
+  if (error) {
+    setStatus("Ошибка загрузки публикаций: " + error.message);
+    return;
+  }
+
+  (data || []).forEach(post => {
+    const div = document.createElement("div");
+    div.className = "message";
+    div.textContent = post.content + " · " +
+      new Date(post.created_at).toLocaleString("ru-RU");
+    $("messages").appendChild(div);
+  });
+
+  await loadChannels();
+}
+
+function startRefresh() {
+  stopRefresh();
+  refreshTimer = setInterval(() => {
+    if (currentChat) loadMessages();
+  }, 4000);
+}
+
+function stopRefresh() {
+  if (refreshTimer) clearInterval(refreshTimer);
+  refreshTimer = null;
+}
+
+init();
+</script>
+</body>
+</html>
