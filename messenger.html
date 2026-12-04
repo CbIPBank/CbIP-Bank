@@ -133,6 +133,7 @@
       align-items: center;
       justify-content: center;
       padding: 18px;
+      z-index: 10;
     }
     .modal-box {
       width: 100%;
@@ -148,6 +149,28 @@
       margin-top: 10px;
     }
     .modal-actions button { flex: 1; }
+    .channel-description {
+      color: #aab5c8;
+      margin-bottom: 15px;
+    }
+    .post {
+      background: #202c42;
+      padding: 15px;
+      border-radius: 12px;
+      margin: 12px 0;
+      overflow-wrap: anywhere;
+    }
+    .post-meta {
+      color: #aab5c8;
+      font-size: 11px;
+      margin-top: 10px;
+    }
+    .channel-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
     @media(max-width: 700px) {
       .layout { grid-template-columns: 115px 1fr; }
       aside { padding: 8px; }
@@ -155,6 +178,7 @@
       .side-actions button { font-size: 11px; padding: 8px 4px; }
       main { height: calc(100vh - 65px); }
       .message { max-width: 94%; }
+      #composer button { padding: 9px; }
     }
   </style>
 </head>
@@ -190,10 +214,11 @@
     <div id="chatHeader">Выбери чат или канал</div>
     <div id="status"></div>
     <div id="messages"></div>
+
     <form id="composer">
       <input id="messageInput" maxlength="2000"
         placeholder="Напиши сообщение..." autocomplete="off">
-      <button type="submit">Отправить</button>
+      <button id="sendButton" type="submit">Отправить</button>
     </form>
   </main>
 </div>
@@ -241,6 +266,7 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let currentUser = null;
 let currentChat = null;
 let currentChannel = null;
+let currentChannelOwner = null;
 let refreshTimer = null;
 
 const $ = id => document.getElementById(id);
@@ -254,7 +280,21 @@ function showModal(id) {
 }
 
 function hideModals() {
-  document.querySelectorAll(".modal").forEach(m => m.style.display = "none");
+  document.querySelectorAll(".modal").forEach(m => {
+    m.style.display = "none";
+  });
+}
+
+function setComposer(mode) {
+  $("composer").style.display = mode === "hidden" ? "none" : "flex";
+
+  if (mode === "channel") {
+    $("messageInput").placeholder = "Написать публикацию в канал...";
+    $("sendButton").textContent = "Опубликовать";
+  } else {
+    $("messageInput").placeholder = "Напиши сообщение...";
+    $("sendButton").textContent = "Отправить";
+  }
 }
 
 async function init() {
@@ -267,13 +307,16 @@ async function init() {
   }
 
   currentUser = data.user;
+
   const { data: player } = await db
     .from("players")
     .select("username")
     .eq("id", currentUser.id)
     .maybeSingle();
 
-  $("account").textContent = player?.username || currentUser.email || "Аккаунт";
+  $("account").textContent =
+    player?.username || currentUser.email || "Аккаунт";
+
   await loadChats();
   await loadChannels();
 }
@@ -304,8 +347,11 @@ async function loadChats() {
     const div = document.createElement("div");
     div.className = "item" +
       (currentChat === chat.id && !currentChannel ? " active" : "");
-    div.textContent = (chat.type === "direct" ? "👤 " : "👥 ") +
+
+    div.textContent =
+      (chat.type === "direct" ? "👤 " : "👥 ") +
       (chat.title || "Личный чат");
+
     div.onclick = () => openChat(chat);
     list.appendChild(div);
   }
@@ -314,10 +360,13 @@ async function loadChats() {
 async function openChat(chat) {
   currentChat = chat.id;
   currentChannel = null;
+  currentChannelOwner = null;
+
   $("chatHeader").textContent =
     (chat.type === "direct" ? "👤 " : "👥 ") +
     (chat.title || "Личный чат");
-  $("composer").style.display = "flex";
+
+  setComposer("chat");
   await loadChats();
   await loadMessages();
   startRefresh();
@@ -367,7 +416,8 @@ async function loadMessages() {
 
     const time = document.createElement("div");
     time.className = "message-time";
-    time.textContent = new Date(m.created_at).toLocaleString("ru-RU");
+    time.textContent =
+      new Date(m.created_at).toLocaleString("ru-RU");
 
     div.append(author, content, time);
     list.appendChild(div);
@@ -384,7 +434,7 @@ $("composer").addEventListener("submit", async event => {
   if (!content || !currentUser) return;
 
   if (currentChannel) {
-    setStatus("В этой версии каналы доступны для чтения. Публикации добавим отдельно.");
+    await publishChannelPost(content);
     return;
   }
 
@@ -393,7 +443,7 @@ $("composer").addEventListener("submit", async event => {
     return;
   }
 
-  $("messageInput").value = "";
+  $("sendButton").disabled = true;
 
   const { error } = await db.from("cbip_messages").insert({
     chat_id: currentChat,
@@ -401,14 +451,43 @@ $("composer").addEventListener("submit", async event => {
     content
   });
 
+  $("sendButton").disabled = false;
+
   if (error) {
     setStatus("Не удалось отправить сообщение: " + error.message);
-    $("messageInput").value = content;
     return;
   }
 
+  $("messageInput").value = "";
   await loadMessages();
 });
+
+async function publishChannelPost(content) {
+  if (!currentChannel) return;
+
+  if (currentChannelOwner !== currentUser.id) {
+    setStatus("Публиковать может только владелец канала.");
+    return;
+  }
+
+  $("sendButton").disabled = true;
+
+  const { error } = await db.rpc("cbip_add_channel_post", {
+    p_channel: currentChannel,
+    p_content: content
+  });
+
+  $("sendButton").disabled = false;
+
+  if (error) {
+    setStatus("Ошибка публикации: " + error.message);
+    return;
+  }
+
+  $("messageInput").value = "";
+  setStatus("Публикация отправлена!");
+  await loadChannelPosts(currentChannel);
+}
 
 async function createGroup() {
   const title = $("groupTitle").value.trim();
@@ -459,7 +538,7 @@ async function createDirect() {
 async function loadChannels() {
   const { data, error } = await db
     .from("cbip_channels")
-    .select("id, title, description")
+    .select("id, title, description, owner_id")
     .order("created_at", { ascending: false });
 
   if (error) {
@@ -474,6 +553,7 @@ async function loadChannels() {
     const div = document.createElement("div");
     div.className = "item" +
       (currentChannel === channel.id ? " active" : "");
+
     div.textContent = "📢 " + channel.title;
     div.onclick = () => openChannel(channel);
     list.appendChild(div);
@@ -496,13 +576,19 @@ async function createChannel() {
   hideModals();
   $("channelTitle").value = "";
   $("channelDescription").value = "";
+
   await loadChannels();
 
-  const { data: channel } = await db
+  const { data: channel, error: channelError } = await db
     .from("cbip_channels")
-    .select("id, title, description")
+    .select("id, title, description, owner_id")
     .eq("id", data)
     .single();
+
+  if (channelError) {
+    setStatus("Канал создан, но не удалось открыть его: " + channelError.message);
+    return;
+  }
 
   if (channel) openChannel(channel);
 }
@@ -510,15 +596,20 @@ async function createChannel() {
 async function openChannel(channel) {
   currentChat = null;
   currentChannel = channel.id;
+  currentChannelOwner = channel.owner_id;
+
   stopRefresh();
 
   $("chatHeader").textContent = "📢 " + channel.title;
-  $("composer").style.display = "none";
   $("messages").innerHTML = "";
 
   const description = document.createElement("p");
+  description.className = "channel-description";
   description.textContent = channel.description || "Публичный канал";
   $("messages").appendChild(description);
+
+  const actions = document.createElement("div");
+  actions.className = "channel-actions";
 
   const join = document.createElement("button");
   join.textContent = "Подписаться на канал";
@@ -526,15 +617,53 @@ async function openChannel(channel) {
     const { error } = await db.rpc("cbip_join_channel", {
       p_channel: channel.id
     });
-    if (error) return alert(error.message);
-    alert("Подписка оформлена!");
-  };
-  $("messages").appendChild(join);
 
+    if (error) {
+      setStatus("Ошибка подписки: " + error.message);
+      return;
+    }
+
+    setStatus("Ты подписался на канал!");
+    join.textContent = "Ты подписан";
+    join.disabled = true;
+  };
+
+  const leave = document.createElement("button");
+  leave.textContent = "Отписаться";
+  leave.style.background = "#58657a";
+  leave.onclick = async () => {
+    const { error } = await db.rpc("cbip_leave_channel", {
+      p_channel: channel.id
+    });
+
+    if (error) {
+      setStatus("Ошибка отписки: " + error.message);
+      return;
+    }
+
+    setStatus("Ты отписался от канала.");
+  };
+
+  actions.append(join, leave);
+  $("messages").appendChild(actions);
+
+  if (currentChannelOwner === currentUser.id) {
+    setComposer("channel");
+    setStatus("Ты владелец канала. Можешь публиковать новости.");
+  } else {
+    setComposer("hidden");
+    setStatus("Публичный канал. Публиковать может его владелец.");
+  }
+
+  await loadChannelPosts(channel.id);
+  await loadChannels();
+}
+
+async function loadChannelPosts(channelId) {
   const { data, error } = await db
     .from("cbip_channel_posts")
     .select("id, user_id, content, created_at")
-    .eq("channel_id", channel.id)
+    .eq("channel_id", channelId)
     .order("created_at", { ascending: true });
 
   if (error) {
@@ -542,21 +671,53 @@ async function openChannel(channel) {
     return;
   }
 
+  const list = $("messages");
+
+  // Сохраняем описание и кнопки канала
+  const fixedElements = [...list.children].slice(0, 2);
+  list.innerHTML = "";
+  fixedElements.forEach(el => list.appendChild(el));
+
+  const ids = [...new Set((data || []).map(p => p.user_id))];
+  let names = {};
+
+  if (ids.length) {
+    const { data: players } = await db
+      .from("players")
+      .select("id, username")
+      .in("id", ids);
+
+    (players || []).forEach(p => names[p.id] = p.username);
+  }
+
   (data || []).forEach(post => {
     const div = document.createElement("div");
-    div.className = "message";
-    div.textContent = post.content + " · " +
-      new Date(post.created_at).toLocaleString("ru-RU");
-    $("messages").appendChild(div);
+    div.className = "post";
+
+    const author = document.createElement("div");
+    author.className = "message-author";
+    author.textContent = names[post.user_id] || "Автор канала";
+
+    const content = document.createElement("div");
+    content.textContent = post.content;
+
+    const time = document.createElement("div");
+    time.className = "post-meta";
+    time.textContent = new Date(post.created_at).toLocaleString("ru-RU");
+
+    div.append(author, content, time);
+    list.appendChild(div);
   });
 
-  await loadChannels();
+  list.scrollTop = list.scrollHeight;
 }
 
 function startRefresh() {
   stopRefresh();
+
   refreshTimer = setInterval(() => {
     if (currentChat) loadMessages();
+    if (currentChannel) loadChannelPosts(currentChannel);
   }, 4000);
 }
 
