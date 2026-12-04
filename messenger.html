@@ -35,6 +35,7 @@
       font-weight: bold;
     }
     button:hover { filter: brightness(1.12); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
     input {
       width: 100%;
       background: #202c42;
@@ -120,6 +121,31 @@
       background: #151e30;
     }
     #composer input { flex: 1; min-width: 0; }
+    #voiceButton {
+      background: #6848c7;
+      white-space: nowrap;
+    }
+    #voiceButton.recording { background: #d94355; }
+    #voicePreview {
+      display: none;
+      padding: 10px 12px;
+      background: #151e30;
+      border-top: 1px solid #2b3850;
+    }
+    #voicePreview audio {
+      width: 100%;
+      margin: 8px 0;
+    }
+    .voice-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .voice-actions button { flex: 1; }
+    .voice-audio {
+      display: block;
+      width: min(280px, 100%);
+      margin-top: 7px;
+    }
     #status {
       color: #aab5c8;
       font-size: 13px;
@@ -179,6 +205,7 @@
       main { height: calc(100vh - 65px); }
       .message { max-width: 94%; }
       #composer button { padding: 9px; }
+      #voiceButton { font-size: 11px; padding: 9px 6px; }
     }
   </style>
 </head>
@@ -218,8 +245,18 @@
     <form id="composer">
       <input id="messageInput" maxlength="2000"
         placeholder="Напиши сообщение..." autocomplete="off">
+      <button id="voiceButton" type="button" onclick="toggleVoiceRecording()">🎙️ Голосовое</button>
       <button id="sendButton" type="submit">Отправить</button>
     </form>
+
+    <div id="voicePreview">
+      <div id="voiceStatus">Запись готова</div>
+      <audio id="voicePreviewAudio" controls></audio>
+      <div class="voice-actions">
+        <button type="button" onclick="sendVoice()">Отправить голосовое</button>
+        <button type="button" style="background:#58657a" onclick="cancelVoice()">Отмена</button>
+      </div>
+    </div>
   </main>
 </div>
 
@@ -269,6 +306,14 @@ let currentChannel = null;
 let currentChannelOwner = null;
 let refreshTimer = null;
 
+let mediaRecorder = null;
+let voiceStream = null;
+let voiceChunks = [];
+let voiceBlob = null;
+let voiceStartedAt = 0;
+let voiceDuration = 0;
+let discardRecording = false;
+
 const $ = id => document.getElementById(id);
 
 function setStatus(text) {
@@ -291,9 +336,11 @@ function setComposer(mode) {
   if (mode === "channel") {
     $("messageInput").placeholder = "Написать публикацию в канал...";
     $("sendButton").textContent = "Опубликовать";
+    $("voiceButton").style.display = "none";
   } else {
     $("messageInput").placeholder = "Напиши сообщение...";
     $("sendButton").textContent = "Отправить";
+    $("voiceButton").style.display = "inline-block";
   }
 }
 
@@ -375,10 +422,12 @@ async function openChat(chat) {
 async function loadMessages() {
   if (!currentChat) return;
 
+  const chatAtStart = currentChat;
+
   const { data, error } = await db
     .from("cbip_messages")
-    .select("id, user_id, content, created_at")
-    .eq("chat_id", currentChat)
+    .select("id, user_id, content, created_at, message_type, voice_path, voice_duration")
+    .eq("chat_id", chatAtStart)
     .order("created_at", { ascending: true })
     .limit(200);
 
@@ -386,6 +435,8 @@ async function loadMessages() {
     setStatus("Ошибка загрузки сообщений: " + error.message);
     return;
   }
+
+  if (currentChat !== chatAtStart || currentChannel) return;
 
   const list = $("messages");
   list.innerHTML = "";
@@ -402,6 +453,8 @@ async function loadMessages() {
     (players || []).forEach(p => names[p.id] = p.username);
   }
 
+  if (currentChat !== chatAtStart || currentChannel) return;
+
   (data || []).forEach(m => {
     const div = document.createElement("div");
     div.className = "message" +
@@ -412,7 +465,34 @@ async function loadMessages() {
     author.textContent = names[m.user_id] || "Пользователь";
 
     const content = document.createElement("div");
-    content.textContent = m.content;
+
+    if (m.message_type === "voice" && m.voice_path) {
+      content.textContent = "🎙️ Голосовое сообщение" +
+        (m.voice_duration ? " · " + m.voice_duration + " сек." : "");
+
+      const audio = document.createElement("audio");
+      audio.className = "voice-audio";
+      audio.controls = true;
+      audio.preload = "none";
+
+      db.storage.from("cbip-voice")
+        .createSignedUrl(m.voice_path, 3600)
+        .then(({ data: signed, error: signedError }) => {
+          if (!div.isConnected) return;
+
+          if (!signedError && signed?.signedUrl) {
+            audio.src = signed.signedUrl;
+          } else {
+            const errorText = document.createElement("span");
+            errorText.textContent = "Не удалось загрузить аудио";
+            audio.replaceWith(errorText);
+          }
+        });
+
+      content.appendChild(audio);
+    } else {
+      content.textContent = m.content;
+    }
 
     const time = document.createElement("div");
     time.className = "message-time";
@@ -461,6 +541,198 @@ $("composer").addEventListener("submit", async event => {
   $("messageInput").value = "";
   await loadMessages();
 });
+
+/* ===== ГОЛОСОВЫЕ СООБЩЕНИЯ ===== */
+
+function getVoiceMimeType() {
+  const types = [
+    "audio/webm;codecs=opus",
+    "audio/ogg;codecs=opus",
+    "audio/mp4"
+  ];
+
+  for (const type of types) {
+    if (MediaRecorder.isTypeSupported(type)) return type;
+  }
+
+  return "";
+}
+
+async function toggleVoiceRecording() {
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    mediaRecorder.stop();
+    return;
+  }
+
+  if (!currentUser || !currentChat || currentChannel) {
+    setStatus("Сначала открой личный или групповой чат.");
+    return;
+  }
+
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    setStatus("Браузер не поддерживает запись аудио. Открой сайт по HTTPS в актуальном браузере.");
+    return;
+  }
+
+  try {
+    voiceStream = await navigator.mediaDevices.getUserMedia({
+      audio: true
+    });
+
+    voiceChunks = [];
+    discardRecording = false;
+
+    const mimeType = getVoiceMimeType();
+    const options = mimeType ? { mimeType } : undefined;
+
+    mediaRecorder = new MediaRecorder(voiceStream, options);
+
+    mediaRecorder.ondataavailable = event => {
+      if (event.data && event.data.size > 0) {
+        voiceChunks.push(event.data);
+      }
+    };
+
+    mediaRecorder.onstop = () => {
+      voiceStream?.getTracks().forEach(track => track.stop());
+      voiceStream = null;
+
+      if (discardRecording) {
+        voiceChunks = [];
+        mediaRecorder = null;
+        return;
+      }
+
+      voiceBlob = new Blob(voiceChunks, {
+        type: mediaRecorder?.mimeType || "audio/webm"
+      });
+
+      voiceDuration = Math.max(
+        1,
+        Math.round((Date.now() - voiceStartedAt) / 1000)
+      );
+
+      if (!voiceBlob.size) {
+        setStatus("Запись пустая. Попробуй ещё раз.");
+        cancelVoice();
+        return;
+      }
+
+      $("voicePreviewAudio").src = URL.createObjectURL(voiceBlob);
+      $("voicePreview").style.display = "block";
+      $("voiceStatus").textContent =
+        "Запись: " + voiceDuration + " сек. Прослушай перед отправкой.";
+
+      $("voiceButton").textContent = "🎙️ Записать ещё";
+      $("voiceButton").classList.remove("recording");
+      setStatus("Проверь запись. Её можно отправить или отменить.");
+      mediaRecorder = null;
+    };
+
+    voiceStartedAt = Date.now();
+    mediaRecorder.start();
+
+    $("voiceButton").textContent = "■ Остановить запись";
+    $("voiceButton").classList.add("recording");
+
+    setStatus("Идёт запись. Нажми «Остановить запись», когда закончишь.");
+  } catch (error) {
+    setStatus("Нет доступа к микрофону: " + error.message);
+
+    voiceStream?.getTracks().forEach(track => track.stop());
+    voiceStream = null;
+    mediaRecorder = null;
+  }
+}
+
+async function sendVoice() {
+  if (!voiceBlob || !currentUser || !currentChat || currentChannel) {
+    return;
+  }
+
+  const chatId = currentChat;
+  const extension = voiceBlob.type.includes("ogg") ? "ogg" :
+    voiceBlob.type.includes("mp4") ? "mp4" : "webm";
+
+  const path =
+    chatId + "/" + currentUser.id + "/" +
+    crypto.randomUUID() + "." + extension;
+
+  $("voicePreview").style.display = "none";
+  $("voiceButton").disabled = true;
+  setStatus("Отправляю голосовое...");
+
+  const { error: uploadError } = await db.storage
+    .from("cbip-voice")
+    .upload(path, voiceBlob, {
+      contentType: voiceBlob.type || "audio/webm",
+      upsert: false
+    });
+
+  if (uploadError) {
+    $("voicePreview").style.display = "block";
+    $("voiceButton").disabled = false;
+    setStatus("Не удалось загрузить голосовое: " + uploadError.message);
+    return;
+  }
+
+  const { error: insertError } = await db
+    .from("cbip_messages")
+    .insert({
+      chat_id: chatId,
+      user_id: currentUser.id,
+      content: "Голосовое сообщение",
+      message_type: "voice",
+      voice_path: path,
+      voice_duration: voiceDuration
+    });
+
+  if (insertError) {
+    await db.storage.from("cbip-voice").remove([path]);
+    $("voicePreview").style.display = "block";
+    $("voiceButton").disabled = false;
+
+    setStatus("Файл загружен, но сообщение не отправлено: " + insertError.message);
+    return;
+  }
+
+  cancelVoice();
+  $("voiceButton").disabled = false;
+  setStatus("Голосовое отправлено!");
+
+  await loadMessages();
+}
+
+function cancelVoice() {
+  discardRecording = true;
+
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    mediaRecorder.stop();
+  }
+
+  voiceStream?.getTracks().forEach(track => track.stop());
+  voiceStream = null;
+
+  const oldUrl = $("voicePreviewAudio").src;
+  if (oldUrl.startsWith("blob:")) {
+    URL.revokeObjectURL(oldUrl);
+  }
+
+  $("voicePreviewAudio").removeAttribute("src");
+  $("voicePreviewAudio").load();
+  $("voicePreview").style.display = "none";
+
+  voiceBlob = null;
+  voiceChunks = [];
+  voiceDuration = 0;
+  mediaRecorder = null;
+
+  $("voiceButton").textContent = "🎙️ Голосовое";
+  $("voiceButton").classList.remove("recording");
+  $("voiceButton").disabled = false;
+}
+
+/* ===== КАНАЛЫ И ЧАТЫ ===== */
 
 async function publishChannelPost(content) {
   if (!currentChannel) return;
@@ -594,6 +866,10 @@ async function createChannel() {
 }
 
 async function openChannel(channel) {
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    cancelVoice();
+  }
+
   currentChat = null;
   currentChannel = channel.id;
   currentChannelOwner = channel.owner_id;
@@ -673,7 +949,6 @@ async function loadChannelPosts(channelId) {
 
   const list = $("messages");
 
-  // Сохраняем описание и кнопки канала
   const fixedElements = [...list.children].slice(0, 2);
   list.innerHTML = "";
   fixedElements.forEach(el => list.appendChild(el));
