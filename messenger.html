@@ -987,21 +987,21 @@ async function loadChannelPosts(channelId) {
   list.scrollTop = list.scrollHeight;
 }
 
+
+
 function startRefresh() {
   stopRefresh();
 
   refreshTimer = setInterval(() => {
-    if (currentChat) loadMessages();
-    if (currentChannel) loadChannelPosts(currentChannel);
+    const audioPlaying = [...document.querySelectorAll("#messages audio")]
+      .some(audio => !audio.paused && !audio.ended);
+
+    if (currentChat && !audioPlaying) {
+      loadMessages();
+    }
+
+    if (currentChannel) {
+      loadChannelPosts(currentChannel);
+    }
   }, 4000);
 }
-
-function stopRefresh() {
-  if (refreshTimer) clearInterval(refreshTimer);
-  refreshTimer = null;
-}
-
-init();
-</script>
-</body>
-</html>
