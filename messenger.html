@@ -1005,3 +1005,17 @@ function startRefresh() {
     }
   }, 4000);
 }
+function stopRefresh() {
+  if (refreshTimer !== null) {
+    clearInterval(refreshTimer);
+    refreshTimer = null;
+  }
+}
+
+init().catch(error => {
+  console.error("Ошибка запуска мессенджера:", error);
+  setStatus("Ошибка запуска: " + error.message);
+});
+</script>
+</body>
+</html>
